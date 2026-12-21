@@ -12,7 +12,11 @@ const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 10;
+const RATE_MAX = 4;
+// teto global: mesmo com IP rotativo (ou XFF forjado), o canal nao leva flood
+const GLOBAL_MAX = 25;
+// espacamento minimo entre entregas ao Discord
+const MIN_GAP_MS = 1200;
 
 if (!TOKEN || !OWNER_ID) {
   console.error("faltando DISCORD_TOKEN ou OWNER_ID no .env — copia o .env.example e preenche");
@@ -44,8 +48,17 @@ const clip = (v, n = 1000) =>
     .slice(0, n);
 
 function clientIp(req) {
+  // Atrás de Cloudflare, este header e' o IP real e nao pode ser forjado pelo cliente.
+  const cf = req.headers["cf-connecting-ip"];
+  if (typeof cf === "string" && cf.trim()) return cf.trim();
+
+  // X-Forwarded-For pode chegar com lixo do atacante na frente ("1.2.3.4, real").
+  // O proxy confiavel anexa o IP verdadeiro no FIM — usa o ultimo, nunca o primeiro.
   const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0].trim();
+  if (typeof fwd === "string" && fwd.length > 0) {
+    const parts = fwd.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
   return req.socket.remoteAddress || "?";
 }
 
@@ -71,6 +84,24 @@ setInterval(() => {
     if (now > entry.resetAt) hits.delete(ip);
   }
 }, RATE_WINDOW_MS).unref();
+
+// --- anti-flood global -------------------------------------------------
+// DDoS com IP rotativo (ou XFF forjado) zera o limite por IP; este teto
+// segura o total de entregas no canal e o rate-limit do Discord.
+const flood = { count: 0, resetAt: 0 };
+let lastDeliveryAt = 0;
+
+function floodBlocked(now) {
+  if (now > flood.resetAt) {
+    flood.count = 0;
+    flood.resetAt = now + RATE_WINDOW_MS;
+  }
+  if (flood.count >= GLOBAL_MAX) return true;
+  if (now - lastDeliveryAt < MIN_GAP_MS) return true;
+  flood.count += 1;
+  lastDeliveryAt = now;
+  return false;
+}
 
 function buildEmbed(data, ip) {
   const embed = new EmbedBuilder()
@@ -143,6 +174,11 @@ const server = http.createServer((req, res) => {
   const ip = clientIp(req);
 
   if (rateLimited(ip)) {
+    reply(res, 429, { ok: false, error: "rate_limited" });
+    return;
+  }
+
+  if (floodBlocked(Date.now())) {
     reply(res, 429, { ok: false, error: "rate_limited" });
     return;
   }
