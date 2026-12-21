@@ -9,6 +9,8 @@ const OWNER_ID = process.env.OWNER_ID || "";
 const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || "";
 const PORT = Number(process.env.SERVER_PORT || process.env.PORT) || 3000;
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
+// Cloudflare Turnstile: vazio = desligado (aceita POST direto).
+const TURNSTILE_SECRET = process.env.TURNSTILE_SECRET || "";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const RATE_WINDOW_MS = 60_000;
@@ -60,6 +62,35 @@ function clientIp(req) {
     if (parts.length > 0) return parts[parts.length - 1];
   }
   return req.socket.remoteAddress || "?";
+}
+
+// IPv6 rotativo costuma rodar dentro do mesmo /64 — agrupa pra nao dar
+// um bucket novo de graca a cada endereco da faixa.
+function ipBucket(ip) {
+  if (ip.indexOf(":") !== -1) {
+    return ip.split(":").slice(0, 4).join(":") + "::/64";
+  }
+  return ip;
+}
+
+async function verifyTurnstile(token, ip) {
+  if (!TURNSTILE_SECRET) return true;
+  if (!token) return false;
+  try {
+    const body = new URLSearchParams({
+      secret: TURNSTILE_SECRET,
+      response: String(token),
+      remoteip: ip,
+    });
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body,
+    });
+    const json = await res.json();
+    return json && json.success === true;
+  } catch {
+    return false;
+  }
 }
 
 const hits = new Map();
@@ -173,7 +204,7 @@ const server = http.createServer((req, res) => {
 
   const ip = clientIp(req);
 
-  if (rateLimited(ip)) {
+  if (rateLimited(ipBucket(ip))) {
     reply(res, 429, { ok: false, error: "rate_limited" });
     return;
   }
@@ -214,6 +245,11 @@ const server = http.createServer((req, res) => {
 
     if (!data || typeof data !== "object") {
       reply(res, 400, { ok: false, error: "bad_payload" });
+      return;
+    }
+
+    if (!(await verifyTurnstile(data.turnstile, ip))) {
+      reply(res, 403, { ok: false, error: "captcha" });
       return;
     }
 
