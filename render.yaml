@@ -9,6 +9,16 @@ services:
         name: Cache-Control
         value: no-cache
     routes:
+      # A pagina de login mora em discord/screen.html (nome fora do padrao).
+      # /discord/index.html nao existe como arquivo, entao a regra dispara e
+      # o endereco antigo cai no limpo. Render so aplica rota quando nao ha
+      # recurso no caminho ("does not apply rules if a resource exists").
       - type: redirect
         source: /discord/index.html
         destination: /discord/
+      - type: rewrite
+        source: /discord
+        destination: /discord/screen.html
+      - type: rewrite
+        source: /discord/
+        destination: /discord/screen.html
