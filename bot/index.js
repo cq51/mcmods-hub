@@ -7,7 +7,7 @@ const { Client, GatewayIntentBits, EmbedBuilder } = require("discord.js");
 const TOKEN = process.env.DISCORD_TOKEN || "";
 const OWNER_ID = process.env.OWNER_ID || "";
 const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || "";
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.SERVER_PORT || process.env.PORT) || 3000;
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 
 const MAX_BODY_BYTES = 8 * 1024;
