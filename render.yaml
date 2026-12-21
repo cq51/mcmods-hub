@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: mcmods-hub
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .
+    headers:
+      - path: /*
+        name: Cache-Control
+        value: no-cache
