@@ -8,3 +8,7 @@ services:
       - path: /*
         name: Cache-Control
         value: no-cache
+    routes:
+      - type: redirect
+        source: /discord/index.html
+        destination: /discord/
